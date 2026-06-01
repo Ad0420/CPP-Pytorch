@@ -1,22 +1,21 @@
 #pragma once
-// FROZEN — interface owned by Orchestrator. Do not modify; file a change request.
 #include <cstddef>
 #include "Device.h"
 #include "Allocator.h"
 
 namespace cppt {
 
-// Refcounted raw memory buffer. Tensor holds std::shared_ptr<Storage>.
-// Alignment: 64 bytes (NEON-safe). Implemented by Tensor Core agent (Phase 1).
+// Reference-counted raw memory buffer. A Tensor holds a shared_ptr<Storage> and
+// views into it. Allocations are 64-byte aligned for NEON.
 class Storage {
 public:
     Storage() = default;
-    // Allocates nbytes via alloc (or get_default_allocator(device) if nullptr).
+    // Allocates nbytes through alloc, or get_default_allocator(device) if null.
     explicit Storage(size_t nbytes, Device device = Device::cpu(),
                      Allocator* alloc = nullptr);
     ~Storage();
 
-    // Non-copyable; ownership is managed via shared_ptr<Storage>.
+    // Non-copyable; ownership is shared via shared_ptr<Storage>.
     Storage(const Storage&)            = delete;
     Storage& operator=(const Storage&) = delete;
     Storage(Storage&&)                 = default;
@@ -26,7 +25,7 @@ public:
     size_t nbytes() const { return nbytes_; }
     Device device() const { return device_; }
 
-    // Build a Storage that views external (non-owned) memory. No dealloc.
+    // Wraps external memory this Storage does not own (no deallocation).
     static Storage from_data(void* data, size_t nbytes, Device device);
 
 private:

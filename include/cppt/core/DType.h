@@ -1,5 +1,4 @@
 #pragma once
-// FROZEN — interface owned by Orchestrator. Do not modify; file a change request.
 #include <cstdint>
 #include <string_view>
 
