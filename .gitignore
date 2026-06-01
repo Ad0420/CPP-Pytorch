@@ -1,0 +1,56 @@
+# ---- Build output ----
+build/
+build-*/
+out/
+cmake-build-*/
+
+# ---- CMake generated ----
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+CPackConfig.cmake
+CPackSourceConfig.cmake
+compile_commands.json
+_deps/
+
+# ---- Compiled objects / libraries / binaries ----
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+
+# ---- Metal artifacts ----
+*.air
+*.metallib
+
+# ---- Python tooling (benchmark/parity harness only) ----
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.benchmarks/
+
+# ---- macOS ----
+.DS_Store
+.AppleDouble
+
+# ---- Editors / IDEs ----
+.vscode/
+.idea/
+*.swp
+*~
+
+# ---- Logs / misc ----
+*.log
+
+# ---- Internal planning doc (kept out of the public repo by a prior agent's choice).
+#      Remove this line if you want the roadmap tracked in the open-source repo. ----
+AGENTS_AND_ROADMAP.md
