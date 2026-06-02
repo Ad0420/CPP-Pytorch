@@ -16,3 +16,9 @@ foreach(suite
     target_link_libraries(${suite} PRIVATE GTest::gtest_main cppt_impl)
     gtest_discover_tests(${suite})
 endforeach()
+
+# The ops suite links reference scalar kernels so the dispatch + ops layer can be
+# validated without the optimized CPU backend kernels.
+add_executable(test_ops test_ops.cpp support/reference_cpu_kernels.cpp)
+target_link_libraries(test_ops PRIVATE GTest::gtest_main cppt_impl)
+gtest_discover_tests(test_ops)

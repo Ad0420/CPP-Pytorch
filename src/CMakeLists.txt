@@ -5,5 +5,9 @@ add_library(cppt_impl
     core/Storage.cpp
     core/Tensor.cpp
     core/TensorIterator.cpp
+    dispatch/Dispatch.cpp
+    dispatch/Elementwise.cpp
+    dispatch/Reduction.cpp
+    dispatch/Matmul.cpp
 )
 target_link_libraries(cppt_impl PUBLIC cppt_core)

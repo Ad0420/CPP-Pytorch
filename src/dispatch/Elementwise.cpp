@@ -1,0 +1,59 @@
+#include "cppt/dispatch/Op.h"
+
+#include "cppt/backend/Kernel.h"
+#include "cppt/core/Broadcast.h"
+#include "cppt/core/Error.h"
+#include "cppt/core/TensorIteratorBuilder.h"
+#include "cppt/dispatch/Dispatch.h"
+
+namespace cppt {
+
+namespace {
+
+template <dispatch::OpId Op, dispatch::Kernel CpuKernel>
+Tensor binary_op(const Tensor& a, const Tensor& b) {
+    CPPT_CHECK(a.defined() && b.defined(), "elementwise: inputs must be defined");
+    Tensor out;
+    TensorIteratorBuilder builder;
+    TensorIterator it = builder.add_output(out).add_input(a).add_input(b).build();
+    dispatch::dispatch_kernel<Op, CpuKernel>(it);
+    return builder.output();
+}
+
+template <dispatch::OpId Op, dispatch::Kernel CpuKernel>
+Tensor unary_op(const Tensor& x) {
+    CPPT_CHECK(x.defined(), "elementwise: input must be defined");
+    Tensor out;
+    TensorIteratorBuilder builder;
+    TensorIterator it = builder.add_output(out).add_input(x).build();
+    dispatch::dispatch_kernel<Op, CpuKernel>(it);
+    return builder.output();
+}
+
+template <dispatch::OpId Op, dispatch::Kernel CpuKernel>
+void binary_inplace(Tensor& a, const Tensor& b) {
+    CPPT_CHECK(a.defined() && b.defined(), "in-place op: inputs must be defined");
+    CPPT_CHECK(can_broadcast_to(b.sizes(), a.sizes()),
+               "in-place op: rhs is not broadcastable to the target shape");
+    CPPT_CHECK(a.is_contiguous(), "in-place op: target must be contiguous");
+    TensorIteratorBuilder builder;
+    TensorIterator it = builder.add_output(a).add_input(a).add_input(b).build();
+    dispatch::dispatch_kernel<Op, CpuKernel>(it);
+}
+
+}  // namespace
+
+Tensor add(const Tensor& a, const Tensor& b) { return binary_op<dispatch::OpId::Add, cpu::add_kernel>(a, b); }
+Tensor sub(const Tensor& a, const Tensor& b) { return binary_op<dispatch::OpId::Sub, cpu::sub_kernel>(a, b); }
+Tensor mul(const Tensor& a, const Tensor& b) { return binary_op<dispatch::OpId::Mul, cpu::mul_kernel>(a, b); }
+Tensor div(const Tensor& a, const Tensor& b) { return binary_op<dispatch::OpId::Div, cpu::div_kernel>(a, b); }
+
+Tensor relu(const Tensor& x) { return unary_op<dispatch::OpId::Relu, cpu::relu_kernel>(x); }
+Tensor exp (const Tensor& x) { return unary_op<dispatch::OpId::Exp,  cpu::exp_kernel >(x); }
+Tensor log (const Tensor& x) { return unary_op<dispatch::OpId::Log,  cpu::log_kernel >(x); }
+Tensor neg (const Tensor& x) { return unary_op<dispatch::OpId::Neg,  cpu::neg_kernel >(x); }
+
+void add_(Tensor& a, const Tensor& b) { binary_inplace<dispatch::OpId::Add, cpu::add_kernel>(a, b); }
+void mul_(Tensor& a, const Tensor& b) { binary_inplace<dispatch::OpId::Mul, cpu::mul_kernel>(a, b); }
+
+}  // namespace cppt
