@@ -4,7 +4,7 @@ add_executable(cppt_bench
 
 target_link_libraries(cppt_bench PRIVATE
     benchmark::benchmark_main
-    cppt_core
+    cppt_impl
 )
 
 # Output benchmark JSON to build/bench_results/ by default.

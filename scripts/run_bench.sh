@@ -17,10 +17,13 @@ if [[ ! -x "$VENV/bin/python" ]]; then
     "$ROOT/scripts/setup_venv.sh"
 fi
 
-# ---- C++ microbenchmark -------------------------------------------------------
-echo ">> configuring + building C++ benchmark"
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build "$BUILD" --target cppt_bench -j >/dev/null
+# ---- Build C++ benchmark + the cppt Python binding ---------------------------
+echo ">> configuring + building C++ benchmark and cppt binding"
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
+    -DCPPT_BUILD_PYTHON=ON \
+    -DPython_EXECUTABLE="$VENV/bin/python" >/dev/null
+cmake --build "$BUILD" --target cppt_bench cppt_py -j >/dev/null
+export PYTHONPATH="$BUILD/python${PYTHONPATH:+:$PYTHONPATH}"
 
 echo ">> C++ microbenchmark (pure kernel cost, ns/op)"
 mkdir -p "$BUILD/bench_results"
@@ -42,4 +45,4 @@ echo ">> regression check vs baseline"
 # ---- PyTorch head-to-head + parity gate ---------------------------------------
 echo
 echo ">> PyTorch head-to-head + parity gate (end-to-end op latency)"
-"$VENV/bin/python" "$ROOT/scripts/parity_and_speed.py" "$@"
+"$VENV/bin/python" "$ROOT/scripts/parity_and_speed.py" --require-cppt "$@"

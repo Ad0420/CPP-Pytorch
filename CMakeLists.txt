@@ -42,3 +42,17 @@ add_subdirectory(tests)
 if(EXISTS ${CMAKE_SOURCE_DIR}/bench/elementwise_bench.cpp)
     add_subdirectory(bench)
 endif()
+
+# Optional pybind11 module so the Python harness can call cppt directly. Built
+# only when requested; keeps the library itself free of any Python dependency.
+option(CPPT_BUILD_PYTHON "Build the pybind11 binding for the benchmark harness" OFF)
+if(CPPT_BUILD_PYTHON)
+    FetchContent_Declare(
+        pybind11
+        GIT_REPOSITORY https://github.com/pybind/pybind11.git
+        GIT_TAG        v2.13.6
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(pybind11)
+    add_subdirectory(python)
+endif()
