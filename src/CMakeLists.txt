@@ -9,5 +9,8 @@ add_library(cppt_impl
     dispatch/Elementwise.cpp
     dispatch/Reduction.cpp
     dispatch/Matmul.cpp
+    backend/cpu/Elementwise.cpp
+    backend/cpu/Reduction.cpp
+    backend/cpu/Gemm.cpp
 )
-target_link_libraries(cppt_impl PUBLIC cppt_core)
+target_link_libraries(cppt_impl PUBLIC cppt_core ${ACCELERATE_FRAMEWORK})
