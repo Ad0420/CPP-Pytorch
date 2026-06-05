@@ -2,13 +2,15 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include "DimVector.h"
 #include "Storage.h"
 #include "DType.h"
 #include "Device.h"
 
 namespace cppt {
 
-struct AutogradMeta;  // defined in autograd/Node.h
+struct AutogradMeta;            // defined in autograd/Node.h
+class TensorIteratorBuilder;    // builds iterators; uses the fast-path factory below
 
 // A strided view over a shared Storage. All data lives in the Storage, so a
 // Tensor is cheap to copy: a shared_ptr plus shape/stride metadata.
@@ -19,8 +21,8 @@ public:
     // Accessors
     DType                       dtype()         const { return dtype_; }
     Device                      device()        const;
-    const std::vector<int64_t>& sizes()         const { return sizes_; }
-    const std::vector<int64_t>& strides()       const { return strides_; }
+    const DimVector&            sizes()         const { return sizes_; }
+    const DimVector&            strides()       const { return strides_; }
     int64_t                     offset()        const { return offset_; }
     int                         ndim()          const { return static_cast<int>(sizes_.size()); }
     int64_t                     numel()         const;
@@ -83,16 +85,26 @@ private:
     // Builds a zero-copy view sharing `storage`. Autograd metadata is not
     // propagated here; the autograd layer attaches view nodes at the op level.
     static Tensor make_view_(std::shared_ptr<Storage> storage, int64_t offset,
-                             std::vector<int64_t> sizes, std::vector<int64_t> strides,
-                             DType dtype);
+                             DimVector sizes, DimVector strides, DType dtype);
+
+    // Allocation fast path: build a contiguous tensor straight from a DimVector
+    // shape, with no std::vector temporary. Used by the elementwise iterator
+    // fast path (a friend) to keep small-op output allocation off the heap.
+    static Tensor empty_dims_(const DimVector& sizes, DType dtype = DType::Float32,
+                              Device device = Device::cpu());
 
     std::shared_ptr<Storage>       storage_;
     int64_t                        offset_       {0};
-    std::vector<int64_t>           sizes_;
-    std::vector<int64_t>           strides_;
+    // sizes_/strides_ use an inline small-vector (DimVector) so a Tensor/view does
+    // not heap-allocate two std::vectors per op. The public sizes()/strides() now
+    // return const DimVector& (drop-in for the old std::vector& at call sites).
+    DimVector                      sizes_;
+    DimVector                      strides_;
     DType                          dtype_        {DType::Float32};
     bool                           requires_grad_{false};
     std::shared_ptr<AutogradMeta>  autograd_;
+
+    friend class TensorIteratorBuilder;
 };
 
 } // namespace cppt

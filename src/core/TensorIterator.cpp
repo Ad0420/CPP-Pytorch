@@ -29,6 +29,50 @@ TensorIterator TensorIteratorBuilder::build() {
     const int nop = 1 + ninputs;
     CPPT_CHECK(nop <= kMaxTensorIteratorOperands, "TensorIterator: too many operands");
 
+    // ---- Fast path -----------------------------------------------------------
+    // The dominant elementwise case: one output and inputs that already share an
+    // identical, contiguous shape and dtype/device (no broadcast, no transpose).
+    // Set the operands straight from pointers + numel, skipping broadcast_shapes /
+    // expand / reorder / coalesce and every per-operand std::vector allocation in
+    // the general path. Produces the exact same operands that path would (after it
+    // collapses to a single unit-stride dimension), so results are identical.
+    {
+        const Tensor& a0 = inputs_[0];
+        bool fast = true;
+        for (const auto& in : inputs_) {
+            if (in.dtype() != a0.dtype() || !(in.device() == a0.device()) ||
+                in.sizes() != a0.sizes() || !in.is_contiguous()) {
+                fast = false;
+                break;
+            }
+        }
+        if (fast && outputs_[0].defined()) {
+            const Tensor& o = outputs_[0];
+            fast = o.dtype() == a0.dtype() && o.device() == a0.device() &&
+                   o.sizes() == a0.sizes() && o.is_contiguous();
+        }
+        if (fast) {
+            const DType dtype = a0.dtype();
+            const Device dev = a0.device();
+            Tensor& out = outputs_[0];
+            if (!out.defined()) {
+                out = Tensor::empty_dims_(a0.sizes(), dtype, dev);  // no std::vector temporary
+                if (output_refs_[0]) *output_refs_[0] = out;
+            }
+            const int64_t es = static_cast<int64_t>(itemsize(dtype));
+            TensorIterator it;
+            it.numel_ = a0.numel();
+            it.noperands_ = nop;
+            it.device_ = dev;
+            it.operands_[0] = OperandInfo{out.offset_ptr<void>(), dtype, es, true};
+            for (int k = 0; k < ninputs; ++k) {
+                it.operands_[static_cast<size_t>(1 + k)] =
+                    OperandInfo{inputs_[static_cast<size_t>(k)].offset_ptr<void>(), dtype, es, false};
+            }
+            return it;
+        }
+    }
+
     // dtype/device come from the inputs (no type promotion yet).
     const DType dtype = inputs_[0].dtype();
     const Device dev = inputs_[0].device();
@@ -38,13 +82,13 @@ TensorIterator TensorIteratorBuilder::build() {
     }
 
     // Common broadcast shape over the inputs.
-    std::vector<int64_t> shape = inputs_[0].sizes();
+    DimVector shape = inputs_[0].sizes();
     for (int k = 1; k < ninputs; ++k) shape = broadcast_shapes(shape, inputs_[k].sizes());
 
     // Output: allocate if undefined, else validate against the broadcast shape.
     Tensor& out = outputs_[0];
     if (!out.defined()) {
-        out = Tensor::empty(shape, dtype, dev);
+        out = Tensor::empty_dims_(shape, dtype, dev);
         if (output_refs_[0]) *output_refs_[0] = out;
     } else {
         CPPT_CHECK(out.dtype() == dtype, "TensorIterator: output dtype does not match inputs");
@@ -60,7 +104,7 @@ TensorIterator TensorIteratorBuilder::build() {
     std::vector<Tensor> aligned;  // local; storage kept alive by outputs_/inputs_
     aligned.reserve(static_cast<size_t>(nop));
     aligned.push_back(out);
-    for (const auto& in : inputs_) aligned.push_back(in.expand(shape));  // stride-0 broadcast
+    for (const auto& in : inputs_) aligned.push_back(in.expand(shape.to_vector()));  // stride-0 broadcast
 
     std::vector<std::vector<int64_t>> sb(static_cast<size_t>(nop),
                                          std::vector<int64_t>(static_cast<size_t>(nd)));
@@ -138,8 +182,9 @@ TensorIterator TensorIteratorBuilder::build() {
         // GENERAL PATH: materialize each input to a contiguous copy of `shape` so all
         // operands become a flat contiguous walk (single stride = element size). The
         // builder owns the copies, keeping their storage alive for the iterator.
+        const std::vector<int64_t> shape_v = shape.to_vector();
         for (int k = 0; k < ninputs; ++k) {
-            inputs_[static_cast<size_t>(k)] = inputs_[static_cast<size_t>(k)].expand(shape).contiguous();
+            inputs_[static_cast<size_t>(k)] = inputs_[static_cast<size_t>(k)].expand(shape_v).contiguous();
         }
         it.operands_[0] = OperandInfo{out.offset_ptr<void>(), dtype, es, true};
         for (int k = 0; k < ninputs; ++k) {

@@ -11,9 +11,12 @@ namespace cppt {
 
 namespace {
 
-// Row-major (C-contiguous) strides, in elements, for `sizes`.
-std::vector<int64_t> contiguous_strides(const std::vector<int64_t>& sizes) {
-    std::vector<int64_t> strides(sizes.size());
+// Row-major (C-contiguous) strides, in elements, for `sizes`. Templated on the
+// container so it serves both DimVector (members) and std::vector (API params).
+template <class V>
+DimVector contiguous_strides(const V& sizes) {
+    DimVector strides;
+    strides.resize(sizes.size());
     int64_t acc = 1;
     for (int i = static_cast<int>(sizes.size()) - 1; i >= 0; --i) {
         strides[i] = acc;
@@ -22,7 +25,8 @@ std::vector<int64_t> contiguous_strides(const std::vector<int64_t>& sizes) {
     return strides;
 }
 
-int64_t product(const std::vector<int64_t>& v) {
+template <class V>
+int64_t product(const V& v) {
     int64_t p = 1;
     for (int64_t s : v) p *= s;
     return p;
@@ -35,8 +39,7 @@ int normalize_dim(int dim, int ndim) {
 }
 
 // PyTorch's is_contiguous rule: size-1 dims don't constrain contiguity.
-bool compute_contiguous(const std::vector<int64_t>& sizes,
-                        const std::vector<int64_t>& strides) {
+bool compute_contiguous(const DimVector& sizes, const DimVector& strides) {
     int64_t expected = 1;
     for (int i = static_cast<int>(sizes.size()) - 1; i >= 0; --i) {
         if (sizes[i] != 1) {
@@ -48,39 +51,41 @@ bool compute_contiguous(const std::vector<int64_t>& sizes,
 }
 
 // Resolve a single -1 in a requested shape against the element count.
-std::vector<int64_t> infer_size(std::vector<int64_t> shape, int64_t numel) {
+DimVector infer_size(const std::vector<int64_t>& shape, int64_t numel) {
+    DimVector out(shape);
     int64_t known = 1;
     int infer = -1;
-    for (int i = 0; i < static_cast<int>(shape.size()); ++i) {
-        if (shape[i] == -1) {
+    for (int i = 0; i < static_cast<int>(out.size()); ++i) {
+        if (out[i] == -1) {
             CPPT_CHECK(infer == -1, "only one dimension can be inferred (-1)");
             infer = i;
         } else {
-            CPPT_CHECK(shape[i] >= 0, "negative dimension in shape");
-            known *= shape[i];
+            CPPT_CHECK(out[i] >= 0, "negative dimension in shape");
+            known *= out[i];
         }
     }
     if (infer >= 0) {
         CPPT_CHECK(known > 0 && numel % known == 0, "cannot infer -1 dimension for shape");
-        shape[infer] = numel / known;
+        out[infer] = numel / known;
     } else {
         CPPT_CHECK(known == numel, "shape is incompatible with number of elements");
     }
-    return shape;
+    return out;
 }
 
 // PyTorch's computeStride: strides that view `oldshape`/`oldstride` as `newshape`
 // without copying, or nullopt if no such strides exist (caller must copy).
-std::optional<std::vector<int64_t>> compute_view_strides(
-    const std::vector<int64_t>& oldshape, const std::vector<int64_t>& oldstride,
-    const std::vector<int64_t>& newshape) {
+std::optional<DimVector> compute_view_strides(const DimVector& oldshape,
+                                              const DimVector& oldstride,
+                                              const DimVector& newshape) {
     int64_t numel = product(oldshape);
     if (oldshape.empty() || numel == 0) {
         // 0-dim or empty: any same-numel shape is viewable as contiguous.
         return contiguous_strides(newshape);
     }
 
-    std::vector<int64_t> newstride(newshape.size());
+    DimVector newstride;
+    newstride.resize(newshape.size());
     int64_t view_d = static_cast<int64_t>(newshape.size()) - 1;
     int64_t chunk_base_stride = oldstride.back();
     int64_t tensor_numel = 1;
@@ -139,9 +144,9 @@ void copy_into_contiguous(void* dst, const Tensor& src) {
         return;
     }
 
-    const auto& sizes = src.sizes();
-    const auto& strides = src.strides();  // elements
-    std::vector<int64_t> idx(nd, 0);
+    const DimVector& sizes = src.sizes();
+    const DimVector& strides = src.strides();  // elements
+    DimVector idx(static_cast<size_t>(nd), 0);
     for (int64_t written = 0; written < n; ++written) {
         int64_t off = 0;  // element offset into src
         for (int i = 0; i < nd; ++i) off += idx[i] * strides[i];
@@ -173,16 +178,30 @@ bool Tensor::is_contiguous() const {
 }
 
 // ---------------------------------------------------------------------------
-// Internal view constructor
+// Internal constructors / fast-path allocation
 // ---------------------------------------------------------------------------
 
 Tensor Tensor::make_view_(std::shared_ptr<Storage> storage, int64_t offset,
-                          std::vector<int64_t> sizes, std::vector<int64_t> strides,
-                          DType dtype) {
+                          DimVector sizes, DimVector strides, DType dtype) {
     Tensor t;
     t.storage_ = std::move(storage);
     t.offset_  = offset;
     t.sizes_   = std::move(sizes);
+    t.strides_ = std::move(strides);
+    t.dtype_   = dtype;
+    return t;
+}
+
+Tensor Tensor::empty_dims_(const DimVector& sizes, DType dtype, Device device) {
+    for (int64_t s : sizes) CPPT_CHECK(s >= 0, "empty: negative dimension");
+    DimVector strides = contiguous_strides(sizes);
+    const int64_t n = product(sizes);
+    const size_t nbytes = static_cast<size_t>(n) * itemsize(dtype);
+
+    Tensor t;
+    t.storage_ = std::make_shared<Storage>(nbytes, device);
+    t.offset_  = 0;
+    t.sizes_   = sizes;
     t.strides_ = std::move(strides);
     t.dtype_   = dtype;
     return t;
@@ -193,18 +212,7 @@ Tensor Tensor::make_view_(std::shared_ptr<Storage> storage, int64_t offset,
 // ---------------------------------------------------------------------------
 
 Tensor Tensor::empty(std::vector<int64_t> sizes, DType dtype, Device device) {
-    for (int64_t s : sizes) CPPT_CHECK(s >= 0, "empty: negative dimension");
-    auto strides = contiguous_strides(sizes);
-    const int64_t n = product(sizes);
-    const size_t nbytes = static_cast<size_t>(n) * itemsize(dtype);
-
-    Tensor t;
-    t.storage_ = std::make_shared<Storage>(nbytes, device);
-    t.offset_  = 0;
-    t.sizes_   = std::move(sizes);
-    t.strides_ = std::move(strides);
-    t.dtype_   = dtype;
-    return t;
+    return empty_dims_(DimVector(sizes), dtype, device);
 }
 
 Tensor Tensor::zeros(std::vector<int64_t> sizes, DType dtype, Device device) {
@@ -222,13 +230,14 @@ Tensor Tensor::ones(std::vector<int64_t> sizes, DType dtype, Device device) {
 }
 
 Tensor Tensor::from_blob(void* data, std::vector<int64_t> sizes, DType dtype, Device device) {
-    auto strides = contiguous_strides(sizes);
-    const size_t nbytes = static_cast<size_t>(product(sizes)) * itemsize(dtype);
+    DimVector dsizes(sizes);
+    DimVector strides = contiguous_strides(dsizes);
+    const size_t nbytes = static_cast<size_t>(product(dsizes)) * itemsize(dtype);
 
     Tensor t;
     t.storage_ = std::make_shared<Storage>(Storage::from_data(data, nbytes, device));
     t.offset_  = 0;
-    t.sizes_   = std::move(sizes);
+    t.sizes_   = std::move(dsizes);
     t.strides_ = std::move(strides);
     t.dtype_   = dtype;
     return t;
@@ -239,7 +248,7 @@ Tensor Tensor::from_blob(void* data, std::vector<int64_t> sizes, DType dtype, De
 // ---------------------------------------------------------------------------
 
 Tensor Tensor::view(std::vector<int64_t> new_sizes) const {
-    auto sizes = infer_size(std::move(new_sizes), numel());
+    DimVector sizes = infer_size(new_sizes, numel());
     auto strides = compute_view_strides(sizes_, strides_, sizes);
     CPPT_CHECK(strides.has_value(),
                "view: tensor is not contiguous-compatible with this shape; use reshape()");
@@ -247,7 +256,7 @@ Tensor Tensor::view(std::vector<int64_t> new_sizes) const {
 }
 
 Tensor Tensor::reshape(std::vector<int64_t> new_sizes) const {
-    auto sizes = infer_size(std::move(new_sizes), numel());
+    DimVector sizes = infer_size(new_sizes, numel());
     if (auto strides = compute_view_strides(sizes_, strides_, sizes)) {
         return make_view_(storage_, offset_, sizes, std::move(*strides), dtype_);
     }
@@ -260,8 +269,8 @@ Tensor Tensor::reshape(std::vector<int64_t> new_sizes) const {
 Tensor Tensor::permute(std::vector<int64_t> dims) const {
     const int n = ndim();
     CPPT_CHECK(static_cast<int>(dims.size()) == n, "permute: dims count must equal ndim");
-    std::vector<bool> seen(n, false);
-    std::vector<int64_t> ns(n), nst(n);
+    std::vector<bool> seen(static_cast<size_t>(n), false);
+    DimVector ns(static_cast<size_t>(n)), nst(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) {
         const int d = normalize_dim(static_cast<int>(dims[i]), n);
         CPPT_CHECK(!seen[d], "permute: repeated dimension");
@@ -276,8 +285,8 @@ Tensor Tensor::transpose(int dim0, int dim1) const {
     const int n = ndim();
     dim0 = normalize_dim(dim0, n);
     dim1 = normalize_dim(dim1, n);
-    auto ns = sizes_;
-    auto nst = strides_;
+    DimVector ns = sizes_;
+    DimVector nst = strides_;
     std::swap(ns[dim0], ns[dim1]);
     std::swap(nst[dim0], nst[dim1]);
     return make_view_(storage_, offset_, std::move(ns), std::move(nst), dtype_);
@@ -302,8 +311,8 @@ Tensor Tensor::slice(int dim, int64_t start, int64_t end, int64_t step) const {
 
     const int64_t new_offset = offset_ + start * strides_[dim];
     const int64_t len = (end - start + step - 1) / step;  // ceil division
-    auto ns = sizes_;
-    auto nst = strides_;
+    DimVector ns = sizes_;
+    DimVector nst = strides_;
     ns[dim]  = len;
     nst[dim] = strides_[dim] * step;
     return make_view_(storage_, new_offset, std::move(ns), std::move(nst), dtype_);
@@ -321,9 +330,9 @@ Tensor Tensor::select(int dim, int64_t index) const {
     CPPT_CHECK(index >= 0 && index < sz, "select: index out of range");
 
     const int64_t new_offset = offset_ + index * strides_[dim];
-    std::vector<int64_t> ns, nst;
-    ns.reserve(n - 1);
-    nst.reserve(n - 1);
+    DimVector ns, nst;
+    ns.reserve(static_cast<size_t>(n - 1));
+    nst.reserve(static_cast<size_t>(n - 1));
     for (int i = 0; i < n; ++i) {
         if (i == dim) continue;
         ns.push_back(sizes_[i]);
@@ -333,7 +342,7 @@ Tensor Tensor::select(int dim, int64_t index) const {
 }
 
 Tensor Tensor::squeeze() const {
-    std::vector<int64_t> ns, nst;
+    DimVector ns, nst;
     for (int i = 0; i < ndim(); ++i) {
         if (sizes_[i] != 1) {
             ns.push_back(sizes_[i]);
@@ -347,8 +356,8 @@ Tensor Tensor::squeeze(int dim) const {
     const int n = ndim();
     dim = normalize_dim(dim, n);
     if (sizes_[dim] != 1) return *this;  // no-op, matching PyTorch
-    auto ns = sizes_;
-    auto nst = strides_;
+    DimVector ns = sizes_;
+    DimVector nst = strides_;
     ns.erase(ns.begin() + dim);
     nst.erase(nst.begin() + dim);
     return make_view_(storage_, offset_, std::move(ns), std::move(nst), dtype_);
@@ -358,8 +367,8 @@ Tensor Tensor::unsqueeze(int dim) const {
     const int n = ndim();
     const int d = dim < 0 ? dim + n + 1 : dim;  // valid insertion points are [0, n]
     CPPT_CHECK(d >= 0 && d <= n, "unsqueeze: dim out of range");
-    auto ns = sizes_;
-    auto nst = strides_;
+    DimVector ns = sizes_;
+    DimVector nst = strides_;
     // Stride for the size-1 dim is irrelevant to addressing; pick a value that
     // preserves contiguity of an already-contiguous tensor.
     const int64_t new_stride = (d < n) ? nst[d] * ns[d] : 1;
@@ -389,7 +398,7 @@ Tensor Tensor::expand(std::vector<int64_t> new_sizes) const {
     const int m = static_cast<int>(new_sizes.size());
     CPPT_CHECK(m >= n, "expand: cannot reduce the number of dimensions");
 
-    std::vector<int64_t> ns(m), nst(m);
+    DimVector ns(static_cast<size_t>(m)), nst(static_cast<size_t>(m));
     for (int i = 0; i < m; ++i) {
         const int src = i - (m - n);  // right-aligned source dim, or < 0 for new dims
         int64_t target = new_sizes[i];
@@ -416,18 +425,18 @@ Tensor Tensor::expand(std::vector<int64_t> new_sizes) const {
 Tensor Tensor::as_strided(std::vector<int64_t> sizes, std::vector<int64_t> strides,
                           int64_t storage_offset) const {
     CPPT_CHECK(sizes.size() == strides.size(), "as_strided: sizes/strides rank mismatch");
-    return make_view_(storage_, storage_offset, std::move(sizes), std::move(strides), dtype_);
+    return make_view_(storage_, storage_offset, DimVector(sizes), DimVector(strides), dtype_);
 }
 
 Tensor Tensor::contiguous() const {
     if (is_contiguous()) return *this;
-    Tensor out = empty(sizes_, dtype_, device());
+    Tensor out = empty_dims_(sizes_, dtype_, device());
     copy_into_contiguous(out.data_ptr(), *this);
     return out;
 }
 
 Tensor Tensor::clone() const {
-    Tensor out = empty(sizes_, dtype_, device());
+    Tensor out = empty_dims_(sizes_, dtype_, device());
     copy_into_contiguous(out.data_ptr(), *this);
     return out;
 }
@@ -436,12 +445,11 @@ Tensor Tensor::clone() const {
 // Broadcasting helpers
 // ---------------------------------------------------------------------------
 
-std::vector<int64_t> broadcast_shapes(const std::vector<int64_t>& a,
-                                      const std::vector<int64_t>& b) {
+DimVector broadcast_shapes(const DimVector& a, const DimVector& b) {
     const int na = static_cast<int>(a.size());
     const int nb = static_cast<int>(b.size());
     const int n = std::max(na, nb);
-    std::vector<int64_t> out(n);
+    DimVector out(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) {
         const int64_t da = (i < n - na) ? 1 : a[i - (n - na)];
         const int64_t db = (i < n - nb) ? 1 : b[i - (n - nb)];
@@ -451,7 +459,7 @@ std::vector<int64_t> broadcast_shapes(const std::vector<int64_t>& a,
     return out;
 }
 
-bool can_broadcast_to(const std::vector<int64_t>& from, const std::vector<int64_t>& to) {
+bool can_broadcast_to(const DimVector& from, const DimVector& to) {
     const int nf = static_cast<int>(from.size());
     const int nt = static_cast<int>(to.size());
     if (nf > nt) return false;
@@ -463,9 +471,9 @@ bool can_broadcast_to(const std::vector<int64_t>& from, const std::vector<int64_
     return true;
 }
 
-Tensor broadcast_to(const Tensor& t, const std::vector<int64_t>& shape) {
+Tensor broadcast_to(const Tensor& t, const DimVector& shape) {
     CPPT_CHECK(can_broadcast_to(t.sizes(), shape), "broadcast_to: cannot broadcast to shape");
-    return t.expand(shape);
+    return t.expand(shape.to_vector());
 }
 
 }  // namespace cppt
