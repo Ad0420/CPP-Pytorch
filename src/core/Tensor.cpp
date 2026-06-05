@@ -4,6 +4,7 @@
 #include <cstring>
 #include <optional>
 
+#include "cppt/autograd/Node.h"
 #include "cppt/core/Broadcast.h"
 #include "cppt/core/Error.h"
 
@@ -474,6 +475,38 @@ bool can_broadcast_to(const DimVector& from, const DimVector& to) {
 Tensor broadcast_to(const Tensor& t, const DimVector& shape) {
     CPPT_CHECK(can_broadcast_to(t.sizes(), shape), "broadcast_to: cannot broadcast to shape");
     return t.expand(shape.to_vector());
+}
+
+// ---------------------------------------------------------------------------
+// Autograd
+// ---------------------------------------------------------------------------
+
+Tensor& Tensor::set_requires_grad(bool requires_grad) {
+    if (requires_grad) {
+        CPPT_CHECK(dtype_ == DType::Float32, "set_requires_grad: only float tensors can require grad");
+        requires_grad_ = true;
+        if (!autograd_) autograd_ = std::make_shared<AutogradMeta>();
+    } else {
+        requires_grad_ = false;
+        autograd_.reset();
+    }
+    return *this;
+}
+
+Tensor Tensor::grad() const {
+    return autograd_ ? autograd_->grad : Tensor();
+}
+
+void Tensor::zero_grad() {
+    if (autograd_) autograd_->grad = Tensor();
+}
+
+Tensor Tensor::detach() const {
+    return make_view_(storage_, offset_, sizes_, strides_, dtype_);
+}
+
+bool Tensor::is_leaf() const {
+    return requires_grad_ && (!autograd_ || !autograd_->grad_fn);
 }
 
 }  // namespace cppt

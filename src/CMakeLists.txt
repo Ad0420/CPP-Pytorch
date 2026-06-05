@@ -9,6 +9,8 @@ add_library(cppt_impl
     dispatch/Elementwise.cpp
     dispatch/Reduction.cpp
     dispatch/Matmul.cpp
+    autograd/Engine.cpp
+    autograd/Functions.cpp
     backend/cpu/Elementwise.cpp
     backend/cpu/Reduction.cpp
     backend/cpu/Gemm.cpp

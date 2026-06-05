@@ -1,5 +1,6 @@
 #include "cppt/dispatch/Op.h"
 
+#include "cppt/autograd/Functions.h"
 #include "cppt/backend/Kernel.h"
 #include "cppt/core/Broadcast.h"
 #include "cppt/core/Error.h"
@@ -43,15 +44,47 @@ void binary_inplace(Tensor& a, const Tensor& b) {
 
 }  // namespace
 
-Tensor add(const Tensor& a, const Tensor& b) { return binary_op<dispatch::OpId::Add, cpu::add_kernel>(a, b); }
-Tensor sub(const Tensor& a, const Tensor& b) { return binary_op<dispatch::OpId::Sub, cpu::sub_kernel>(a, b); }
-Tensor mul(const Tensor& a, const Tensor& b) { return binary_op<dispatch::OpId::Mul, cpu::mul_kernel>(a, b); }
-Tensor div(const Tensor& a, const Tensor& b) { return binary_op<dispatch::OpId::Div, cpu::div_kernel>(a, b); }
+Tensor add(const Tensor& a, const Tensor& b) {
+    Tensor out = binary_op<dispatch::OpId::Add, cpu::add_kernel>(a, b);
+    if (autograd::tracing(a, b)) autograd::record_add(out, a, b);
+    return out;
+}
+Tensor sub(const Tensor& a, const Tensor& b) {
+    Tensor out = binary_op<dispatch::OpId::Sub, cpu::sub_kernel>(a, b);
+    if (autograd::tracing(a, b)) autograd::record_sub(out, a, b);
+    return out;
+}
+Tensor mul(const Tensor& a, const Tensor& b) {
+    Tensor out = binary_op<dispatch::OpId::Mul, cpu::mul_kernel>(a, b);
+    if (autograd::tracing(a, b)) autograd::record_mul(out, a, b);
+    return out;
+}
+Tensor div(const Tensor& a, const Tensor& b) {
+    Tensor out = binary_op<dispatch::OpId::Div, cpu::div_kernel>(a, b);
+    if (autograd::tracing(a, b)) autograd::record_div(out, a, b);
+    return out;
+}
 
-Tensor relu(const Tensor& x) { return unary_op<dispatch::OpId::Relu, cpu::relu_kernel>(x); }
-Tensor exp (const Tensor& x) { return unary_op<dispatch::OpId::Exp,  cpu::exp_kernel >(x); }
-Tensor log (const Tensor& x) { return unary_op<dispatch::OpId::Log,  cpu::log_kernel >(x); }
-Tensor neg (const Tensor& x) { return unary_op<dispatch::OpId::Neg,  cpu::neg_kernel >(x); }
+Tensor relu(const Tensor& x) {
+    Tensor out = unary_op<dispatch::OpId::Relu, cpu::relu_kernel>(x);
+    if (autograd::tracing(x)) autograd::record_relu(out, x);
+    return out;
+}
+Tensor exp(const Tensor& x) {
+    Tensor out = unary_op<dispatch::OpId::Exp, cpu::exp_kernel>(x);
+    if (autograd::tracing(x)) autograd::record_exp(out, x);
+    return out;
+}
+Tensor log(const Tensor& x) {
+    Tensor out = unary_op<dispatch::OpId::Log, cpu::log_kernel>(x);
+    if (autograd::tracing(x)) autograd::record_log(out, x);
+    return out;
+}
+Tensor neg(const Tensor& x) {
+    Tensor out = unary_op<dispatch::OpId::Neg, cpu::neg_kernel>(x);
+    if (autograd::tracing(x)) autograd::record_neg(out, x);
+    return out;
+}
 
 void add_(Tensor& a, const Tensor& b) { binary_inplace<dispatch::OpId::Add, cpu::add_kernel>(a, b); }
 void mul_(Tensor& a, const Tensor& b) { binary_inplace<dispatch::OpId::Mul, cpu::mul_kernel>(a, b); }

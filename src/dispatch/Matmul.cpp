@@ -1,5 +1,6 @@
 #include "cppt/dispatch/Op.h"
 
+#include "cppt/autograd/Functions.h"
 #include "cppt/backend/Kernel.h"
 #include "cppt/core/Error.h"
 #include "cppt/dispatch/Dispatch.h"
@@ -32,6 +33,8 @@ Tensor matmul(const Tensor& a, const Tensor& b) {
     } else {
         dispatch::gemm_for(a.device().type)(out_p, a_p, b_p, M, N, K);
     }
+
+    if (autograd::tracing(a, b)) autograd::record_matmul(out, a, b);
     return out;
 }
 

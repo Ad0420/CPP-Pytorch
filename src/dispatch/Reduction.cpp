@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "cppt/autograd/Functions.h"
 #include "cppt/backend/Kernel.h"
 #include "cppt/core/Error.h"
 #include "cppt/core/TensorIteratorBuilder.h"
@@ -74,10 +75,14 @@ Tensor reduce(const Tensor& x, int dim, bool keepdim) {
 }  // namespace
 
 Tensor sum(const Tensor& x, int dim, bool keepdim) {
-    return reduce<dispatch::OpId::Sum, cpu::sum_kernel>(x, dim, keepdim);
+    Tensor out = reduce<dispatch::OpId::Sum, cpu::sum_kernel>(x, dim, keepdim);
+    if (autograd::tracing(x)) autograd::record_sum(out, x, dim, keepdim);
+    return out;
 }
 Tensor mean(const Tensor& x, int dim, bool keepdim) {
-    return reduce<dispatch::OpId::Mean, cpu::mean_kernel>(x, dim, keepdim);
+    Tensor out = reduce<dispatch::OpId::Mean, cpu::mean_kernel>(x, dim, keepdim);
+    if (autograd::tracing(x)) autograd::record_mean(out, x, dim, keepdim);
+    return out;
 }
 Tensor max(const Tensor& x, int dim, bool keepdim) {
     return reduce<dispatch::OpId::Max, cpu::max_kernel>(x, dim, keepdim);

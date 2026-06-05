@@ -43,6 +43,11 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/bench/elementwise_bench.cpp)
     add_subdirectory(bench)
 endif()
 
+# examples/ holds small runnable demos (e.g. the autograd MLP train step).
+if(EXISTS ${CMAKE_SOURCE_DIR}/examples/mlp_train.cpp)
+    add_subdirectory(examples)
+endif()
+
 # Optional pybind11 module so the Python harness can call cppt directly. Built
 # only when requested; keeps the library itself free of any Python dependency.
 option(CPPT_BUILD_PYTHON "Build the pybind11 binding for the benchmark harness" OFF)

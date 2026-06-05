@@ -70,6 +70,21 @@ public:
     bool                            requires_grad()  const { return requires_grad_; }
     const std::shared_ptr<AutogradMeta>& autograd()  const { return autograd_; }
 
+    // Mark this tensor as a differentiable leaf (or clear it). Allocates the
+    // tensor's AutogradMeta the first time it is enabled. Returns *this so it can
+    // be chained onto a factory call.
+    Tensor& set_requires_grad(bool requires_grad = true);
+    // The accumulated gradient. Undefined until backward() runs, and undefined for
+    // tensors that do not require grad.
+    Tensor  grad() const;
+    // Drop any accumulated gradient (the next backward() starts from zero).
+    void    zero_grad();
+    // A zero-copy view sharing this tensor's storage but cut out of the autograd
+    // graph: requires_grad == false and no grad_fn.
+    Tensor  detach() const;
+    // A leaf requires grad but was not produced by a recorded op.
+    bool    is_leaf() const;
+
     // Factory helpers
     static Tensor empty(std::vector<int64_t> sizes, DType dtype = DType::Float32,
                         Device device = Device::cpu());

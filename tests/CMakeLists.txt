@@ -21,3 +21,8 @@ endforeach()
 add_executable(test_ops test_ops.cpp)
 target_link_libraries(test_ops PRIVATE GTest::gtest_main cppt_impl)
 gtest_discover_tests(test_ops)
+
+# Autograd: finite-difference gradient checks and an end-to-end MLP train step.
+add_executable(test_autograd test_autograd.cpp)
+target_link_libraries(test_autograd PRIVATE GTest::gtest_main cppt_impl)
+gtest_discover_tests(test_autograd)
