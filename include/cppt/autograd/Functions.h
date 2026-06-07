@@ -30,4 +30,7 @@ void record_mean(Tensor& out, const Tensor& x, int dim, bool keepdim);
 
 void record_matmul(Tensor& out, const Tensor& a, const Tensor& b);
 
+void record_softmax(Tensor& out, const Tensor& x, int dim);
+void record_cross_entropy(Tensor& out, const Tensor& logits, const Tensor& target);
+
 }  // namespace cppt::autograd

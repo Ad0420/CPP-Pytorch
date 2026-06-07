@@ -9,6 +9,7 @@ add_library(cppt_impl
     dispatch/Elementwise.cpp
     dispatch/Reduction.cpp
     dispatch/Matmul.cpp
+    dispatch/Softmax.cpp
     autograd/Engine.cpp
     autograd/Functions.cpp
     backend/cpu/Elementwise.cpp

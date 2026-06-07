@@ -1,6 +1,8 @@
 #include "cppt/autograd/Functions.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <utility>
 
 #include "cppt/core/Broadcast.h"
@@ -135,6 +137,51 @@ struct MatmulBackward : Node {
     }
 };
 
+struct SoftmaxBackward : Node {
+    Tensor out;  // forward output y = softmax(x), reused below
+    int    dim;
+    // dx_i = y_i * (g_i - sum_j g_j y_j), summed over the softmax dim.
+    std::vector<Tensor> backward(const std::vector<Tensor>& g) override {
+        Tensor dot = sum(mul(g[0], out), dim, /*keepdim=*/true);
+        return {mul(out, sub(g[0], dot))};
+    }
+};
+
+// Fused softmax + NLL backward: dlogits = (softmax(logits) - onehot(target)) / N,
+// scaled by the upstream scalar grad. Computed in one pass so no gather is needed.
+struct CrossEntropyBackward : Node {
+    Tensor logits;  // detached [N, C] float32
+    Tensor target;  // detached [N]   int64
+    std::vector<Tensor> backward(const std::vector<Tensor>& g) override {
+        Tensor lc = logits.contiguous();
+        Tensor tc = target.contiguous();
+        const int64_t  N  = lc.sizes()[0];
+        const int64_t  C  = lc.sizes()[1];
+        const float*   lp = lc.data_ptr<float>();
+        const int64_t* tp = tc.data_ptr<int64_t>();
+
+        float gscale = 1.0f;
+        if (!g.empty() && g[0].defined()) gscale = g[0].contiguous().data_ptr<float>()[0];
+        const float inv_n = gscale / static_cast<float>(N);
+
+        Tensor dx  = Tensor::empty({N, C}, DType::Float32, lc.device());
+        float* dp  = dx.data_ptr<float>();
+        for (int64_t i = 0; i < N; ++i) {
+            const float* row = lp + i * C;
+            float*       d   = dp + i * C;
+            float mx = row[0];
+            for (int64_t c = 1; c < C; ++c) mx = std::max(mx, row[c]);
+            float se = 0.0f;
+            for (int64_t c = 0; c < C; ++c) { d[c] = std::exp(row[c] - mx); se += d[c]; }
+            const float inv = 1.0f / se;
+            for (int64_t c = 0; c < C; ++c) d[c] *= inv;   // softmax(logits)
+            d[tp[i]] -= 1.0f;                              // - onehot(target)
+            for (int64_t c = 0; c < C; ++c) d[c] *= inv_n; // / N (with upstream scale)
+        }
+        return {dx};
+    }
+};
+
 // Writes incoming gradients into a leaf's .grad. Kept alive by the graph's edges
 // while it accumulates; the leaf metadata it points at is where the user reads.
 struct AccumulateGrad : Node {
@@ -249,6 +296,21 @@ void record_matmul(Tensor& out, const Tensor& a, const Tensor& b) {
     node->a = a.detach();
     node->b = b.detach();
     set_history(out, node, {edge_for(a), edge_for(b)});
+}
+
+void record_softmax(Tensor& out, const Tensor& x, int dim) {
+    auto node = std::make_shared<SoftmaxBackward>();
+    node->out = out.detach();
+    node->dim = dim;
+    set_history(out, node, {edge_for(x)});
+}
+
+void record_cross_entropy(Tensor& out, const Tensor& logits, const Tensor& target) {
+    auto node = std::make_shared<CrossEntropyBackward>();
+    node->logits = logits.detach();
+    node->target = target.detach();
+    // Only logits carry a gradient; the integer targets are a constant input.
+    set_history(out, node, {edge_for(logits)});
 }
 
 }  // namespace cppt::autograd

@@ -180,6 +180,52 @@ TEST(Autograd, MatmulBackward) {
               {randf({3, 4}, 14, true), randf({4, 2}, 15, true)});
 }
 
+// ----------------------- softmax / cross_entropy backward --------------------
+
+namespace {
+
+Tensor int64_vec(std::vector<int64_t> vals) {
+    Tensor t = Tensor::empty({static_cast<int64_t>(vals.size())}, DType::Int64);
+    int64_t* p = t.data_ptr<int64_t>();
+    for (size_t i = 0; i < vals.size(); ++i) p[i] = vals[i];
+    return t;
+}
+
+}  // namespace
+
+TEST(Autograd, SoftmaxRowsSumToOne) {
+    Tensor x = randf({3, 4}, 300);
+    Tensor y = softmax(x, /*dim=*/-1);
+    std::vector<float> row_sums = values_of(sum(y, /*dim=*/1, /*keepdim=*/false));
+    for (float s : row_sums) EXPECT_NEAR(s, 1.0f, 1e-5f);
+}
+
+TEST(Autograd, SoftmaxBackward) {
+    // Weight the output by a fixed non-uniform tensor so the gradient is non-trivial
+    // (the gradient of a bare sum(softmax) is ~0 everywhere and tests nothing).
+    Tensor w = with_values({2, 3}, {1, -2, 0.5f, 3, -1, 2}, false);
+    gradcheck(
+        [&](std::vector<Tensor>& in) { return sum(mul(softmax(in[0], /*dim=*/-1), w)); },
+        {randf({2, 3}, 301, true)});
+}
+
+TEST(Autograd, CrossEntropyMatchesManualNll) {
+    // Two rows; check the forward value against a hand-computed log-softmax NLL.
+    Tensor logits = with_values({2, 3}, {1, 2, 3, 1, 1, 1}, false);
+    Tensor target = int64_vec({2, 0});
+    float loss = scalar(cross_entropy(logits, target));
+    // row 0: -log_softmax([1,2,3])[2]; row 1: -log(1/3); averaged.
+    float l0 = std::log(std::exp(1.f) + std::exp(2.f) + std::exp(3.f)) - 3.f;
+    float l1 = std::log(3.f);
+    EXPECT_NEAR(loss, 0.5f * (l0 + l1), 1e-5f);
+}
+
+TEST(Autograd, CrossEntropyBackward) {
+    Tensor target = int64_vec({0, 2, 1, 0});
+    gradcheck([&](std::vector<Tensor>& in) { return cross_entropy(in[0], target); },
+              {randf({4, 3}, 302, true)});
+}
+
 // --------------------------- accumulation / scoping --------------------------
 
 TEST(Autograd, UsedTwiceAccumulates) {
