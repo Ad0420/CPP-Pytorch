@@ -7,16 +7,9 @@ import statistics
 import struct
 import time
 
-import os
-
 import numpy as np
 import torch
 import torch.nn as nn
-
-# Pin intra-op threads when TORCH_THREADS is set, so cppt (single-threaded) can be
-# compared against PyTorch on equal footing (TORCH_THREADS=1).
-if os.environ.get("TORCH_THREADS"):
-    torch.set_num_threads(int(os.environ["TORCH_THREADS"]))
 
 
 def load_images(path):
