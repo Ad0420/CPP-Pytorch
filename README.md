@@ -108,4 +108,4 @@ engine's core — that happens to beat PyTorch where it's built to.
 
 ## License
 
-_To be decided before public release (MIT or Apache-2.0 recommended)._
+[MIT](LICENSE) © Advik Unni
