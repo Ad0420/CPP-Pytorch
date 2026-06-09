@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <vector>
@@ -178,6 +179,45 @@ TEST(Autograd, MeanOverDim) {
 TEST(Autograd, MatmulBackward) {
     gradcheck([](std::vector<Tensor>& in) { return sum(matmul(in[0], in[1])); },
               {randf({3, 4}, 14, true), randf({4, 2}, 15, true)});
+}
+
+// ------------------------------ linear backward ------------------------------
+
+TEST(Autograd, LinearBackward) {
+    // Fused x·W + b; x:[N,K], W:[K,O], b:[O]. All three inputs carry gradients.
+    gradcheck([](std::vector<Tensor>& in) { return sum(linear(in[0], in[1], in[2])); },
+              {randf({3, 4}, 16, true), randf({4, 2}, 17, true), randf({2}, 18, true)});
+}
+
+TEST(Autograd, LinearMatchesAddMatmul) {
+    // The fused op must be numerically identical to add(matmul(x, W), b), both in
+    // its forward value and in the gradients it produces for x, W, and b.
+    Tensor x = randf({3, 4}, 19);
+    Tensor W = randf({4, 2}, 20);
+    Tensor b = randf({2}, 21);
+
+    std::vector<float> fused = values_of(linear(x, W, b));
+    std::vector<float> split = values_of(add(matmul(x, W), b));
+    ASSERT_EQ(fused.size(), split.size());
+    for (size_t i = 0; i < fused.size(); ++i) EXPECT_NEAR(fused[i], split[i], 1e-5f);
+
+    // Weight the output by a fixed non-uniform tensor so the gradients are non-trivial.
+    Tensor wt = with_values({3, 2}, {1, -2, 0.5f, 3, -1, 2}, false);
+    auto grads = [&](bool fuse) {
+        Tensor xg = randf({3, 4}, 19, true);  // same seeds -> same values as x/W/b
+        Tensor Wg = randf({4, 2}, 20, true);
+        Tensor bg = randf({2}, 21, true);
+        Tensor y = fuse ? linear(xg, Wg, bg) : add(matmul(xg, Wg), bg);
+        backward(sum(mul(y, wt)));
+        return std::array<std::vector<float>, 3>{
+            values_of(xg.grad()), values_of(Wg.grad()), values_of(bg.grad())};
+    };
+    std::array<std::vector<float>, 3> gf = grads(true), gs = grads(false);
+    for (int t = 0; t < 3; ++t) {
+        ASSERT_EQ(gf[t].size(), gs[t].size());
+        for (size_t i = 0; i < gf[t].size(); ++i)
+            EXPECT_NEAR(gf[t][i], gs[t][i], 1e-5f) << "grad " << t << " element " << i;
+    }
 }
 
 // ----------------------- softmax / cross_entropy backward --------------------

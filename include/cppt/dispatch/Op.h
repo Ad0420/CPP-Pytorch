@@ -27,6 +27,11 @@ Tensor max (const Tensor& x, int dim = -1, bool keepdim = false);
 // Linear algebra; matmul is backed by Accelerate (cblas_sgemm).
 Tensor matmul(const Tensor& a, const Tensor& b);
 
+// Fused linear layer: x·W + b in a single BLAS call (cblas_sgemm beta trick), with
+// one autograd node. Equivalent to add(matmul(x, W), b) but without the separate
+// bias-add op or its extra allocation. x:[M,K], W:[K,N], b:[N] -> out:[M,N].
+Tensor linear(const Tensor& x, const Tensor& W, const Tensor& b);
+
 // Activations and losses
 // Numerically stable softmax over `dim` (subtracts the row max before exp).
 Tensor softmax(const Tensor& x, int dim = -1);

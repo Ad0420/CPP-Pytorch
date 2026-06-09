@@ -5,6 +5,7 @@
 #include <cmath>
 #include <utility>
 
+#include "cppt/backend/Kernel.h"
 #include "cppt/core/Broadcast.h"
 #include "cppt/dispatch/Op.h"
 
@@ -134,6 +135,35 @@ struct MatmulBackward : Node {
     std::vector<Tensor> backward(const std::vector<Tensor>& g) override {
         return {matmul(g[0], b.t()),     // dL/dA = grad @ B^T
                 matmul(a.t(), g[0])};     // dL/dB = A^T @ grad
+    }
+};
+
+// Fused linear backward: dx = grad·Wᵀ, dW = xᵀ·grad, db = grad summed down to b's
+// shape (the broadcast bias's reverse). One node replaces matmul's + add's nodes.
+// The two GEMMs pass transpose flags to BLAS instead of materializing Wᵀ/xᵀ, so a
+// training step does no per-call transpose copy (linear is CPU-only, see Linear.cpp).
+struct LinearBackward : Node {
+    Tensor    x, W;    // detached forward inputs, [M,K] and [K,N]
+    DimVector b_shape;
+    std::vector<Tensor> backward(const std::vector<Tensor>& g) override {
+        Tensor gc = g[0].contiguous();
+        Tensor xc = x.contiguous();   // no-op when already contiguous (the common case)
+        Tensor Wc = W.contiguous();
+        const int64_t M = xc.sizes()[0];
+        const int64_t K = xc.sizes()[1];
+        const int64_t N = Wc.sizes()[1];
+
+        Tensor dx = Tensor::empty({M, K}, DType::Float32, xc.device());
+        Tensor dW = Tensor::empty({K, N}, DType::Float32, xc.device());
+        // dx[M,K] = grad[M,N] · Wᵀ  (W stored [K,N], transposed in place by BLAS)
+        cpu::gemm_kernel(dx.offset_ptr<float>(), gc.offset_ptr<float>(),
+                         Wc.offset_ptr<float>(), M, K, N,
+                         /*trans_a=*/false, /*trans_b=*/true);
+        // dW[K,N] = xᵀ · grad[M,N]  (x stored [M,K], transposed in place by BLAS)
+        cpu::gemm_kernel(dW.offset_ptr<float>(), xc.offset_ptr<float>(),
+                         gc.offset_ptr<float>(), K, N, M,
+                         /*trans_a=*/true, /*trans_b=*/false);
+        return {dx, dW, reduce_grad_to(gc, b_shape)};  // dL/db = sum(grad, dim=0)
     }
 };
 
@@ -296,6 +326,14 @@ void record_matmul(Tensor& out, const Tensor& a, const Tensor& b) {
     node->a = a.detach();
     node->b = b.detach();
     set_history(out, node, {edge_for(a), edge_for(b)});
+}
+
+void record_linear(Tensor& out, const Tensor& x, const Tensor& W, const Tensor& b) {
+    auto node = std::make_shared<LinearBackward>();
+    node->x       = x.detach();
+    node->W       = W.detach();
+    node->b_shape = b.sizes();
+    set_history(out, node, {edge_for(x), edge_for(W), edge_for(b)});
 }
 
 void record_softmax(Tensor& out, const Tensor& x, int dim) {

@@ -14,6 +14,9 @@ inline bool tracing(const Tensor& a) {
 inline bool tracing(const Tensor& a, const Tensor& b) {
     return (a.requires_grad() || b.requires_grad()) && is_grad_enabled();
 }
+inline bool tracing(const Tensor& a, const Tensor& b, const Tensor& c) {
+    return (a.requires_grad() || b.requires_grad() || c.requires_grad()) && is_grad_enabled();
+}
 
 void record_add(Tensor& out, const Tensor& a, const Tensor& b);
 void record_sub(Tensor& out, const Tensor& a, const Tensor& b);
@@ -29,6 +32,7 @@ void record_sum (Tensor& out, const Tensor& x, int dim, bool keepdim);
 void record_mean(Tensor& out, const Tensor& x, int dim, bool keepdim);
 
 void record_matmul(Tensor& out, const Tensor& a, const Tensor& b);
+void record_linear(Tensor& out, const Tensor& x, const Tensor& W, const Tensor& b);
 
 void record_softmax(Tensor& out, const Tensor& x, int dim);
 void record_cross_entropy(Tensor& out, const Tensor& logits, const Tensor& target);

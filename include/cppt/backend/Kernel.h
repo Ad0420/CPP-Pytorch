@@ -25,6 +25,18 @@ void max_kernel  (TensorIterator& iter);
 void gemm_kernel (float* out, const float* a, const float* b,
                   int64_t M, int64_t N, int64_t K);
 
+// GEMM with optional operand transposes, mapped to cblas_sgemm's CblasTrans so a
+// transposed multiply needs no materialized transpose copy. Computes
+// out[M,N] = op(a) * op(b) where op(a) is [M,K] and op(b) is [K,N]; when trans_a
+// the stored a is [K,M], when trans_b the stored b is [N,K] (both row-major).
+void gemm_kernel (float* out, const float* a, const float* b,
+                  int64_t M, int64_t N, int64_t K, bool trans_a, bool trans_b);
+
+// Fused linear: out[M,N] = x[M,K] * w[K,N] + bias[N], Float32, contiguous. Uses the
+// cblas_sgemm beta trick (pre-fill out with the broadcast bias, then beta = 1.0).
+void linear_kernel (float* out, const float* x, const float* w, const float* bias,
+                    int64_t M, int64_t N, int64_t K);
+
 } // namespace cpu
 
 namespace metal {

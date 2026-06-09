@@ -40,8 +40,8 @@ struct Model {
     }
 
     Tensor logits(const Tensor& x) const {
-        Tensor h = relu(add(matmul(x, W1), b1));   // [B, hidden]
-        return add(matmul(h, W2), b2);             // [B, out]
+        Tensor h = relu(linear(x, W1, b1));   // [B, hidden]
+        return linear(h, W2, b2);             // [B, out]
     }
 
     void zero_grad() { W1.zero_grad(); b1.zero_grad(); W2.zero_grad(); b2.zero_grad(); }
