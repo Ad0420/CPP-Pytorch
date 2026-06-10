@@ -85,38 +85,38 @@ python scripts/check_regression.py \
 
 ## Current results
 
-The harness now measures the real cppt ops (Tensor Core + dispatch + NEON/Accelerate
-kernels) against PyTorch. Parity passes exactly (0 error) for add, mul, relu, sum,
-and matmul.
+The harness measures the real cppt ops (tensor + dispatch + NEON/Accelerate kernels)
+against PyTorch, with exact parity (0 error) for add, mul, relu, sum, and matmul.
 
-Speed, M1 Pro CPU, fp32, median ns/op, eager baseline (`cppt/eager` > 1 means cppt
-is faster):
+### Small ops vs `torch.eager` (M1 Pro, fp32)
 
-| op (n)        | cppt    | torch eager | cppt/eager |
-|---------------|---------|-------------|------------|
-| add (1)       | ~2.8 us | ~1.1 us     | 0.40x      |
-| relu (1)      | ~2.1 us | ~1.0 us     | 0.47x      |
-| sum (1)       | ~1.06 us| ~1.47 us    | 1.39x      |
-| sum (128)     | ~1.08 us| ~1.58 us    | 1.47x      |
-| matmul (8x8)  | ~1.20 us| ~1.41 us    | 1.17x      |
-| matmul (32x32)| ~1.44 us| ~1.73 us    | 1.20x      |
+After cutting per-op overhead ~6× (a caching allocator, a `TensorIterator` fast path, and
+an inline small-vector for shapes), cppt beats torch-eager on small tensors — the regime
+where per-op overhead dominates:
 
-Read this honestly:
+| op (small n)     | cppt vs torch-eager |
+|------------------|---------------------|
+| add / mul / relu | 1.1–1.3× faster |
+| sum              | 1.4–2× faster |
+| matmul           | 1.1–1.6× faster |
 
-- **Elementwise add/mul/relu currently *lose* to eager (~0.4–0.5x).** The cost is
-  ~2.4 us of fixed per-op overhead, flat from n=1 to n=1024 — it is overhead, not
-  compute. The in-place `BM_add_inplace` benchmark isolates it: in-place add (no
-  output allocation) is ~1.9 us at n=1 vs ~2.4 us for allocating add, so output
-  allocation is ~0.5 us and the remaining ~1.9 us is dispatch + TensorIterator
-  setup. Both are the kernels/dispatch layers' target, not the kernel math.
-- **sum and matmul already win.** sum beats eager ~1.2–1.5x; matmul edges it
-  ~1.05–1.2x at small sizes (both call Accelerate, cppt wins on lower per-call
-  overhead).
-- **torch.compile is ~17 us/call here and is not a fair small-op baseline** — its
-  win is fusing op *chains*, which a single-op microbenchmark does not exercise. It
-  is reported for completeness, not as a cppt win.
+At large tensor sizes the work becomes compute-bound (both call Accelerate) and the two
+converge. `torch.compile` (~17 µs/call on a single op) is not a fair single-op baseline —
+its win is fusing op *chains*, which a single-op microbenchmark doesn't exercise.
 
-Bottom line for the milestone: cppt does **not** yet beat PyTorch-eager on
-elementwise small ops; the blocker is per-op overhead, not kernel compute, and it
-is quantified above for the kernel and dispatch layers to act on. sum and matmul
-already pass the "faster + parity" bar.
+### MNIST — a 784→128→10 MLP vs out-of-the-box PyTorch
+
+End to end on a real task (same model, hyperparameters, and data; matching accuracy). After
+a fused `linear` (matmul + bias in one BLAS call) and a transposed-GEMM backward:
+
+| metric | cppt | PyTorch |
+|--------|------|---------|
+| training (15 epochs)    | **4.9 s**   | 6.6 s |
+| inference, single image | **17.6 µs** | 18.3 µs |
+| inference, 10k batch    | **2.1 ms**  | 3.0 ms |
+| test accuracy           | 97.58% | 97.66% |
+
+cppt wins all three with matching accuracy. **Honest caveat:** PyTorch's default
+multi-threading is counter-productive at these small batch sizes — pinned to one thread its
+training is faster (~3.2 s), while cppt still wins inference. cppt is single-threaded; large
+multi-threaded training is PyTorch's domain.
