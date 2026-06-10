@@ -52,6 +52,9 @@ endif()
 # only when requested; keeps the library itself free of any Python dependency.
 option(CPPT_BUILD_PYTHON "Build the pybind11 binding for the benchmark harness" OFF)
 if(CPPT_BUILD_PYTHON)
+    # Use CMake's modern FindPython (module linking, no libpython needed) so the
+    # binding builds against a venv interpreter out of the box.
+    set(PYBIND11_FINDPYTHON ON)
     FetchContent_Declare(
         pybind11
         GIT_REPOSITORY https://github.com/pybind/pybind11.git
