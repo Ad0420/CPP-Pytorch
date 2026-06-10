@@ -1,5 +1,7 @@
 # cppt
 
+[![CI](https://github.com/Ad0420/CPP-Pytorch/actions/workflows/ci.yml/badge.svg)](https://github.com/Ad0420/CPP-Pytorch/actions/workflows/ci.yml)
+
 **A from-scratch C++ tensor & autograd engine for Apple Silicon** — tensors, reverse-mode
 autodiff, and hand-vectorized CPU kernels, built from the ground up with no Python in the
 engine. On small-op CPU workloads and on an MNIST classifier, it **beats PyTorch** while
