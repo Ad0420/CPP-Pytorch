@@ -96,4 +96,14 @@ void log_kernel(TensorIterator& it) {
     });
 }
 
+// In-place scaled add: a[i] += alpha * b[i] via fused multiply-add. The SGD weight
+// update uses alpha = -lr so it computes p -= lr * grad in one pass, no temporary.
+void add_scaled_kernel(float* a, const float* b, float alpha, int64_t n) {
+    const float32x4_t valpha = vdupq_n_f32(alpha);
+    int64_t i = 0;
+    for (; i + 4 <= n; i += 4)
+        vst1q_f32(a + i, vmlaq_f32(vld1q_f32(a + i), vld1q_f32(b + i), valpha));
+    for (; i < n; ++i) a[i] += alpha * b[i];
+}
+
 }  // namespace cppt::cpu

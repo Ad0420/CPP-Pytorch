@@ -18,6 +18,8 @@ Tensor neg (const Tensor& x);
 // In-place variants; avoid allocating an output (matters for small-op latency).
 void add_  (Tensor& a, const Tensor& b);
 void mul_  (Tensor& a, const Tensor& b);
+// In-place scaled add: a += alpha * b (fused). The SGD update is add_scaled_(p, grad, -lr).
+void add_scaled_(Tensor& a, const Tensor& b, float alpha);
 
 // Reductions
 Tensor sum (const Tensor& x, int dim = -1, bool keepdim = false);

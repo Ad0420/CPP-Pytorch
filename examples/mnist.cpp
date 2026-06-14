@@ -1,7 +1,6 @@
 // MNIST handwritten-digit classifier built on cppt: a 784 -> 128 -> 10 MLP with a
 // relu hidden layer, trained by mini-batch SGD against the fused softmax + NLL
-// cross-entropy loss. Run it to watch the test accuracy climb past 95%, then see a
-// few test digits classified as ASCII art.
+// cross-entropy loss. Run it to watch the test accuracy climb past 95%.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -9,7 +8,6 @@
 #include <cstdio>
 #include <numeric>
 #include <random>
-#include <string>
 #include <vector>
 
 #include "cppt/autograd/Node.h"
@@ -49,13 +47,8 @@ struct Model {
 
 float item(const Tensor& t) { return t.contiguous().data_ptr<float>()[0]; }
 
-// In-place p <- p - lr * grad, outside the autograd graph.
-void sgd_step(Tensor& p, float lr) {
-    Tensor g = p.grad().contiguous();
-    const float* gp = g.data_ptr<float>();
-    float*       d  = p.data_ptr<float>();
-    for (int64_t i = 0; i < p.numel(); ++i) d[i] -= lr * gp[i];
-}
+// In-place p <- p - lr * grad (vectorized fused multiply-add), outside the autograd graph.
+void sgd_step(Tensor& p, float lr) { add_scaled_(p, p.grad(), -lr); }
 
 // Gather rows perm[start, start+B) of a contiguous [N, D] image tensor into [B, D].
 Tensor batch_images(const Tensor& src, const std::vector<int64_t>& perm, int64_t start, int64_t B) {
@@ -96,20 +89,6 @@ double accuracy(const Model& model, const mnist::Split& split) {
     for (int64_t i = 0; i < N; ++i)
         if (argmax_row(lp + i * C, C) == yp[i]) ++correct;
     return 100.0 * static_cast<double>(correct) / static_cast<double>(N);
-}
-
-// Render one 28x28 image as ASCII art using an intensity ramp.
-void print_ascii(const Tensor& images, int64_t idx) {
-    const float* p = images.data_ptr<float>() + idx * 784;
-    static const char ramp[] = " .:-=+*#%@";  // 10 levels, dark -> bright
-    for (int r = 0; r < 28; ++r) {
-        std::string line;
-        for (int c = 0; c < 28; ++c) {
-            int level = static_cast<int>(p[r * 28 + c] * 9.0f + 0.5f);
-            line += ramp[std::clamp(level, 0, 9)];
-        }
-        std::printf("  %s\n", line.c_str());
-    }
 }
 
 }  // namespace
@@ -175,7 +154,7 @@ int main() {
             const auto a = std::chrono::steady_clock::now();
             Tensor o = model.logits(one);
             const auto b = std::chrono::steady_clock::now();
-            sink += o.contiguous().data_ptr<float>()[0];
+            sink = sink + o.contiguous().data_ptr<float>()[0];
             us[static_cast<size_t>(k)] = std::chrono::duration<double, std::micro>(b - a).count();
         }
         std::sort(us.begin(), us.end());
@@ -184,7 +163,7 @@ int main() {
         const auto c0 = std::chrono::steady_clock::now();
         Tensor all = model.logits(data.test.images).contiguous();
         const auto c1 = std::chrono::steady_clock::now();
-        sink += all.data_ptr<float>()[0];
+        sink = sink + all.data_ptr<float>()[0];
         (void)sink;
         const double batch_ms = std::chrono::duration<double, std::milli>(c1 - c0).count();
 
@@ -196,18 +175,5 @@ int main() {
                     batch_ms, data.test.n * 1000.0 / batch_ms);
     }
 
-    // Classify a handful of test digits and show them as ASCII art.
-    std::printf("Sample predictions:\n");
-    NoGradGuard ng;
-    Tensor logits = model.logits(data.test.images).contiguous();
-    const float*   lp = logits.data_ptr<float>();
-    const int64_t* yp = data.test.labels.data_ptr<int64_t>();
-    for (int64_t idx : {0, 1, 2, 42, 1234}) {
-        const int64_t pred = argmax_row(lp + idx * 10, 10);
-        std::printf("\n  predicted %lld   true %lld   %s\n",
-                    static_cast<long long>(pred), static_cast<long long>(yp[idx]),
-                    pred == yp[idx] ? "(correct)" : "(WRONG)");
-        print_ascii(data.test.images, idx);
-    }
     return 0;
 }

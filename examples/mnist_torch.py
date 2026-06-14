@@ -3,6 +3,7 @@
 hyperparameters — so the two can be timed head to head. Run it from the worktree
 root (it reads the same data/ IDX files):  python examples/mnist_torch.py
 """
+import argparse
 import statistics
 import struct
 import time
@@ -26,7 +27,9 @@ def load_labels(path):
     return torch.from_numpy(a.astype(np.int64))
 
 
-def main():
+def main(num_threads=None):
+    if num_threads is not None:
+        torch.set_num_threads(num_threads)
     Xtr = load_images("data/train-images-idx3-ubyte")
     ytr = load_labels("data/train-labels-idx1-ubyte")
     Xte = load_images("data/t10k-images-idx3-ubyte")
@@ -79,4 +82,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(description="PyTorch MNIST reference for the cppt benchmark")
+    ap.add_argument("--threads", type=int, default=None,
+                    help="pin torch to N intra-op threads (default: torch's own choice)")
+    main(num_threads=ap.parse_args().threads)

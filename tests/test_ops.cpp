@@ -100,6 +100,15 @@ TEST(Ops, InPlaceAddMul) {
     EXPECT_EQ(values_of(c), (std::vector<float>{2, 4, 6, 8}));
 }
 
+TEST(Ops, AddScaledInPlace) {
+    Tensor a = from_values({6}, {1, 2, 3, 4, 5, 6});
+    const void* before = a.data_ptr<void>();
+    Tensor b = from_values({6}, {2, 2, 2, 2, 2, 2});
+    add_scaled_(a, b, -0.5f);                 // a -= 0.5 * b  (NEON path + scalar tail)
+    EXPECT_EQ(a.data_ptr<void>(), before);    // wrote in place
+    EXPECT_EQ(values_of(a), (std::vector<float>{0, 1, 2, 3, 4, 5}));
+}
+
 TEST(Ops, FullReductions) {
     Tensor x = iota({2, 3});  // 0..5
     Tensor s = sum(x);
