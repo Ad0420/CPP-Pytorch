@@ -66,23 +66,6 @@ At large tensor sizes the work becomes compute-bound and the two converge.
 
 cppt does **not** win large multi-threaded workloads or breadth — it's fp32/CPU-only with ~15 ops (see [Scope & limitations](#scope--limitations)).
 
-## The MNIST demo
-
-```
-$ ./build/examples/mnist
-epoch  1   train_loss 0.4204   test_acc 93.02%
-   ...
-epoch 15   train_loss 0.0553   test_acc 97.59%
-Final test accuracy: 97.59%
-
-Sample predictions:
-  predicted 8   true 8   (correct)
-            .#=
-          =#@@@@@*
-        .*@@+ :.*@@.
-        ...
-```
-
 ## How it works
 
 Layered, like a miniature PyTorch:
@@ -123,9 +106,7 @@ The PyTorch reference and the op-level benchmark harness live under `examples/` 
 This is a focused engine, not a PyTorch replacement — and that's deliberate. It is **fp32 and
 CPU only**, with a small op set (~15 ops; no conv, attention, normalization, or the long tail),
 and single-threaded. Its measured wins are in the **small-op / low-latency** regime and on the
-MLP above; for large multi-threaded training or the broader ML ecosystem, use PyTorch. The
-value here is a clean, fast, correct, *understandable* implementation of a deep-learning
-engine's core — that happens to beat PyTorch where it's built to.
+MLP above; for large multi-threaded training or the broader ML ecosystem, use PyTorch.
 
 ## License
 
