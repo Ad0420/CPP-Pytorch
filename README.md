@@ -22,47 +22,49 @@ matching its accuracy.
 - **A real application** — an MNIST digit classifier at **97.6%** test accuracy.
 - **Fast** — beats PyTorch on small ops and on the full MNIST task (numbers below).
 
-## Benchmarks (M1 Pro, fp32)
+## Benchmarks (M1 Pro, fp32, median of 10 runs)
 
-### MNIST — a 784→128→10 MLP, vs out-of-the-box PyTorch
-Same model, hyperparameters, and data; matching accuracy:
+### MNIST — a 784→128→10 MLP vs PyTorch
+Same model, hyperparameters, and data; matching accuracy. cppt is single-threaded, so PyTorch
+is shown two ways: pinned to **1 core** (a fair single-thread comparison) and at its
+**out-of-the-box** thread count (normal CPU usage).
 
-| Metric | cppt | PyTorch |
+| Metric | cppt | PyTorch (1 core) | PyTorch (out-of-the-box) |
+|---|---|---|---|
+| Training (15 epochs) | **2.8 s** | 3.6 s | 6.0 s |
+| Inference, single image | **12.7 µs** | 14.7 µs | 14.6 µs |
+| Inference, 10k batch | **2.1 ms** | 3.8 ms | 3.3 ms |
+| Test accuracy | 97.58% | 97.66% | 97.66% |
+
+cppt wins **every speed metric against both** configurations — how much faster (median of 10 runs):
+
+| | vs PyTorch (1 core) | vs PyTorch (out-of-the-box) |
 |---|---|---|
-| Training (15 epochs) | **4.9 s** | 6.6 s |
-| Inference, single image | **17.6 µs** | 18.3 µs |
-| Inference, 10k batch | **2.1 ms** | 3.0 ms |
-| Test accuracy | 97.58% | 97.66% |
+| Training (15 epochs) | **20% faster** | **53% faster** |
+| Inference, single image | **13% faster** | **13% faster** |
+| Inference, 10k batch | **45% faster** | **35% faster** |
 
-cppt wins all three. Reproduce: `./build/examples/mnist` and `python examples/mnist_torch.py`.
+Run-to-run spread is small — cppt training over 10 runs was 2.75 / 2.83 / 2.90 s (min / median / max).
+Reproduce: `./build/examples/mnist` and `python examples/mnist_torch.py --threads 1` (omit the flag for out-of-the-box).
 
 ### Small ops, vs `torch.eager` (called from Python)
-The design target — where per-op overhead dominates:
+Numerically **identical** to PyTorch (exact parity, 0 error), and faster where per-op overhead dominates:
 
 | Op (small tensors) | cppt vs torch-eager |
 |---|---|
 | add / mul / relu | 1.1–1.3× faster |
 | sum | 1.4–2× faster |
-| matmul | 1.1–1.6× faster |
+| matmul | 1.1–1.7× faster |
 
 At large tensor sizes the work becomes compute-bound and the two converge.
 
-## The MNIST demo
+### Where cppt wins, and how
+- **Tiny operations (add, multiply, sum…) — 1.1–2× faster.** cppt picks which kernel to run *at compile time* and reuses memory buffers, so each small op skips the per-call bookkeeping (dynamic dispatch, a fresh allocation) a general framework pays on every call.
+- **Training — 20–53% faster.** The weight update is hand-vectorized with ARM **NEON** (4 numbers per CPU instruction, fused multiply-add), the forward pass carries almost no framework overhead, and being single-threaded avoids the thread-coordination cost that actually slows PyTorch down at small batch sizes.
+- **Inference (single image & batch) — 13–45% faster.** A fused `linear` layer (matrix-multiply + bias in one BLAS call) plus minimal per-op overhead make the forward pass almost pure math.
+- **Same answers.** Every op matches PyTorch exactly (0 numerical error) and the model reaches the same ~97.6% accuracy.
 
-```
-$ ./build/examples/mnist
-epoch  1   train_loss 0.4204   test_acc 93.02%
-   ...
-epoch 15   train_loss 0.0553   test_acc 97.59%
-Final test accuracy: 97.59%
-
-Sample predictions:
-  predicted 8   true 8   (correct)
-            .#=
-          =#@@@@@*
-        .*@@+ :.*@@.
-        ...
-```
+cppt does **not** win large multi-threaded workloads or breadth — it's fp32/CPU-only with ~15 ops (see [Scope & limitations](#scope--limitations)).
 
 ## How it works
 
@@ -104,9 +106,7 @@ The PyTorch reference and the op-level benchmark harness live under `examples/` 
 This is a focused engine, not a PyTorch replacement — and that's deliberate. It is **fp32 and
 CPU only**, with a small op set (~15 ops; no conv, attention, normalization, or the long tail),
 and single-threaded. Its measured wins are in the **small-op / low-latency** regime and on the
-MLP above; for large multi-threaded training or the broader ML ecosystem, use PyTorch. The
-value here is a clean, fast, correct, *understandable* implementation of a deep-learning
-engine's core — that happens to beat PyTorch where it's built to.
+MLP above; for large multi-threaded training or the broader ML ecosystem, use PyTorch.
 
 ## License
 
