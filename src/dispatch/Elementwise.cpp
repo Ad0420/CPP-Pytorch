@@ -89,4 +89,14 @@ Tensor neg(const Tensor& x) {
 void add_(Tensor& a, const Tensor& b) { binary_inplace<dispatch::OpId::Add, cpu::add_kernel>(a, b); }
 void mul_(Tensor& a, const Tensor& b) { binary_inplace<dispatch::OpId::Mul, cpu::mul_kernel>(a, b); }
 
+void add_scaled_(Tensor& a, const Tensor& b, float alpha) {
+    CPPT_CHECK(a.defined() && b.defined(), "add_scaled_: inputs must be defined");
+    CPPT_CHECK(a.dtype() == DType::Float32 && b.dtype() == DType::Float32,
+               "add_scaled_: only float32 is supported");
+    CPPT_CHECK(a.is_contiguous(), "add_scaled_: target must be contiguous");
+    CPPT_CHECK(a.sizes() == b.sizes(), "add_scaled_: shapes must match");
+    Tensor bc = b.contiguous();
+    cpu::add_scaled_kernel(a.offset_ptr<float>(), bc.offset_ptr<float>(), alpha, a.numel());
+}
+
 }  // namespace cppt

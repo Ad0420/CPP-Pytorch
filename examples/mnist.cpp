@@ -47,13 +47,8 @@ struct Model {
 
 float item(const Tensor& t) { return t.contiguous().data_ptr<float>()[0]; }
 
-// In-place p <- p - lr * grad, outside the autograd graph.
-void sgd_step(Tensor& p, float lr) {
-    Tensor g = p.grad().contiguous();
-    const float* gp = g.data_ptr<float>();
-    float*       d  = p.data_ptr<float>();
-    for (int64_t i = 0; i < p.numel(); ++i) d[i] -= lr * gp[i];
-}
+// In-place p <- p - lr * grad (vectorized fused multiply-add), outside the autograd graph.
+void sgd_step(Tensor& p, float lr) { add_scaled_(p, p.grad(), -lr); }
 
 // Gather rows perm[start, start+B) of a contiguous [N, D] image tensor into [B, D].
 Tensor batch_images(const Tensor& src, const std::vector<int64_t>& perm, int64_t start, int64_t B) {

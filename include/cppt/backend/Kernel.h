@@ -37,6 +37,14 @@ void gemm_kernel (float* out, const float* a, const float* b,
 void linear_kernel (float* out, const float* x, const float* w, const float* bias,
                     int64_t M, int64_t N, int64_t K);
 
+// In-place scaled add: a[i] += alpha * b[i] (fused multiply-add), Float32, contiguous.
+// The SGD weight update p -= lr*grad is add_scaled_(p, grad, -lr).
+void add_scaled_kernel(float* a, const float* b, float alpha, int64_t n);
+
+// In-place scaled add: a[i] += alpha * b[i] (fused multiply-add), Float32, contiguous.
+// The SGD weight update p -= lr*grad is add_scaled_(p, grad, -lr).
+void add_scaled_kernel(float* a, const float* b, float alpha, int64_t n);
+
 } // namespace cpu
 
 namespace metal {
