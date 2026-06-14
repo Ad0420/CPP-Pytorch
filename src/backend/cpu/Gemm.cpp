@@ -1,5 +1,6 @@
 #include "cppt/backend/Kernel.h"
 
+#define ACCELERATE_NEW_LAPACK 1  // non-deprecated CBLAS headers; keeps 32-bit int (no ILP64)
 #include <Accelerate/Accelerate.h>
 
 #include <cstring>
