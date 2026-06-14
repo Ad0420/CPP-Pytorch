@@ -98,25 +98,30 @@ where per-op overhead dominates:
 |------------------|---------------------|
 | add / mul / relu | 1.1–1.3× faster |
 | sum              | 1.4–2× faster |
-| matmul           | 1.1–1.6× faster |
+| matmul           | 1.1–1.7× faster |
 
 At large tensor sizes the work becomes compute-bound (both call Accelerate) and the two
 converge. `torch.compile` (~17 µs/call on a single op) is not a fair single-op baseline —
 its win is fusing op *chains*, which a single-op microbenchmark doesn't exercise.
 
-### MNIST — a 784→128→10 MLP vs out-of-the-box PyTorch
+### MNIST — a 784→128→10 MLP vs PyTorch (median of 10 runs)
 
-End to end on a real task (same model, hyperparameters, and data; matching accuracy). After
-a fused `linear` (matmul + bias in one BLAS call) and a transposed-GEMM backward:
+End to end on a real task (same model, hyperparameters, and data; matching accuracy). cppt is
+single-threaded, so PyTorch is shown both pinned to one core (a fair single-thread comparison)
+and at its out-of-the-box thread count (normal CPU usage):
 
-| metric | cppt | PyTorch |
-|--------|------|---------|
-| training (15 epochs)    | **4.9 s**   | 6.6 s |
-| inference, single image | **17.6 µs** | 18.3 µs |
-| inference, 10k batch    | **2.1 ms**  | 3.0 ms |
-| test accuracy           | 97.58% | 97.66% |
+| metric | cppt | PyTorch (1 core) | PyTorch (out-of-the-box) |
+|--------|------|------------------|--------------------------|
+| training (15 epochs)    | **2.8 s**   | 3.6 s   | 6.0 s |
+| inference, single image | **12.7 µs** | 14.7 µs | 14.6 µs |
+| inference, 10k batch    | **2.1 ms**  | 3.8 ms  | 3.3 ms |
+| test accuracy           | 97.58% | 97.66% | 97.66% |
 
-cppt wins all three with matching accuracy. **Honest caveat:** PyTorch's default
-multi-threading is counter-productive at these small batch sizes — pinned to one thread its
-training is faster (~3.2 s), while cppt still wins inference. cppt is single-threaded; large
-multi-threaded training is PyTorch's domain.
+cppt wins every speed metric against both configurations — 20–53% faster on training, ~13% on
+single-image, 35–45% on batch (median of 10 runs; cppt's training spread was 2.75 / 2.83 / 2.90 s,
+min / median / max). The training win came from vectorizing the in-place SGD update
+(`add_scaled_`, a NEON fused multiply-add): profiling showed the optimizer step was ~37% of
+training, and vectorizing it cut training from ~4.2 s to ~2.8 s. PyTorch's default
+multi-threading is counter-productive at this batch size — slower than its own single thread —
+which is why the out-of-the-box column is slowest. cppt is single-threaded; large
+multi-threaded training remains PyTorch's domain.
