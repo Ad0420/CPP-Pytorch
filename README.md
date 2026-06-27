@@ -4,10 +4,10 @@
 
 **A from-scratch C++ tensor & autograd engine for Apple Silicon** — tensors, reverse-mode
 autodiff, and hand-vectorized CPU kernels, built from the ground up with no Python in the
-engine. On small-op CPU workloads and on an MNIST classifier, it **beats PyTorch** while
-matching its accuracy.
+engine. On small-op CPU workloads it **beats PyTorch** by up to 2×, and on an MNIST classifier
+it matches or beats it at the same accuracy.
 
-~3,000 lines of C++20 · 89 tests passing · CPU (ARM NEON + Apple Accelerate)
+~3,000 lines of C++20 · 90 tests passing · CPU (ARM NEON + Apple Accelerate)
 
 ---
 
@@ -24,30 +24,29 @@ matching its accuracy.
 
 ## Benchmarks (M1 Pro, fp32, median of 10 runs)
 
-### MNIST — a 784→128→10 MLP vs PyTorch
-Same model, hyperparameters, and data; matching accuracy. cppt is single-threaded, so PyTorch
-is shown two ways: pinned to **1 core** (a fair single-thread comparison) and at its
-**out-of-the-box** thread count (normal CPU usage).
+### MNIST — a 784→128→10 MLP, cppt vs PyTorch (both from Python)
+Same model, hyperparameters, data, and accuracy. To keep it apples-to-apples, **both run from
+Python** (cppt through its pybind binding, `examples/mnist_cppt.py`) so they pay the same
+language-boundary cost. cppt is single-threaded, so PyTorch is shown pinned to **1 thread** (the
+fair comparison) and at its **out-of-the-box** thread count.
 
-| Metric | cppt | PyTorch (1 core) | PyTorch (out-of-the-box) |
+| Metric | cppt | PyTorch (1 thread) | PyTorch (out-of-the-box) |
 |---|---|---|---|
-| Training (15 epochs) | **2.8 s** | 3.6 s | 6.0 s |
-| Inference, single image | **12.7 µs** | 14.7 µs | 14.6 µs |
-| Inference, 10k batch | **2.1 ms** | 3.8 ms | 3.3 ms |
+| Training (15 epochs) | **3.1 s** | 3.2 s | 5.5 s |
+| Inference, single image | 14.5 µs | 14.9 µs | 14.7 µs |
+| Inference, 10k batch | **2.1 ms** | 3.6 ms | 3.2 ms |
 | Test accuracy | 97.58% | 97.66% | 97.66% |
 
-cppt wins **every speed metric against both** configurations — how much faster (median of 10 runs):
+- **Batch inference: ~35–40% faster** (2.1 ms vs 3.2–3.6 ms) 
+- **Out-of-the-box training: ~45% faster** (3.1 s vs 5.5 s) — PyTorch's default threading is counter-productive at this batch size.
+- **Single-thread training and single-image inference: on par** with PyTorch (within a few percent).
+- **Matching accuracy** (97.58% vs 97.66%).
 
-| | vs PyTorch (1 core) | vs PyTorch (out-of-the-box) |
-|---|---|---|
-| Training (15 epochs) | **20% faster** | **53% faster** |
-| Inference, single image | **13% faster** | **13% faster** |
-| Inference, 10k batch | **45% faster** | **35% faster** |
+Run **natively** (no Python at all, `./build/examples/mnist`), cppt is faster still — ~2.8 s training
+and ~12.7 µs single-image — since it skips the Python boundary entirely.
+Reproduce: `python scripts/mnist_compare.py`.
 
-Run-to-run spread is small — cppt training over 10 runs was 2.75 / 2.83 / 2.90 s (min / median / max).
-Reproduce: `./build/examples/mnist` and `python examples/mnist_torch.py --threads 1` (omit the flag for out-of-the-box).
-
-### Small ops, vs `torch.eager` (called from Python)
+### Small ops, vs `torch.eager` (both called from Python)
 Numerically **identical** to PyTorch (exact parity, 0 error), and faster where per-op overhead dominates:
 
 | Op (small tensors) | cppt vs torch-eager |
@@ -60,9 +59,9 @@ At large tensor sizes the work becomes compute-bound and the two converge.
 
 ### Where cppt wins, and how
 - **Tiny operations (add, multiply, sum…) — 1.1–2× faster.** cppt picks which kernel to run *at compile time* and reuses memory buffers, so each small op skips the per-call bookkeeping (dynamic dispatch, a fresh allocation) a general framework pays on every call.
-- **Training — 20–53% faster.** The weight update is hand-vectorized with ARM **NEON** (4 numbers per CPU instruction, fused multiply-add), the forward pass carries almost no framework overhead, and being single-threaded avoids the thread-coordination cost that actually slows PyTorch down at small batch sizes.
-- **Inference (single image & batch) — 13–45% faster.** A fused `linear` layer (matrix-multiply + bias in one BLAS call) plus minimal per-op overhead make the forward pass almost pure math.
-- **Same answers.** Every op matches PyTorch exactly (0 numerical error) and the model reaches the same ~97.6% accuracy.
+- **Batch inference — ~35–40% faster.** A fused `linear` layer (matrix-multiply + bias in one BLAS call) plus minimal per-op overhead make the forward pass almost pure math.
+- **Out-of-the-box training — ~45% faster.** cppt is single-threaded, which avoids the thread-coordination cost that slows PyTorch down at this batch size (its own single-thread mode is faster).
+- **On par where it's a fair fight.** Single-thread training and single-image inference match PyTorch, at identical accuracy — a from-scratch engine holding even with a mature framework.
 
 cppt does **not** win large multi-threaded workloads or breadth — it's fp32/CPU-only with ~15 ops (see [Scope & limitations](#scope--limitations)).
 
@@ -93,13 +92,32 @@ GoogleTest (`brew install googletest`).
 ```bash
 cmake -B build
 cmake --build build
-ctest --test-dir build/tests     # 89 tests
+ctest --test-dir build/tests     # 90 tests
 ./build/examples/mnist           # train the digit classifier (downloads MNIST on first run)
 ./build/examples/mlp_train       # a minimal autograd training demo
 ```
 
 The PyTorch reference and the op-level benchmark harness live under `examples/` and `scripts/`
 (Python + PyTorch).
+
+## Use it from Python
+
+An optional pybind11 binding exposes tensors, ops, **and autograd**, so you can train models on
+cppt from Python — while every op, the backward pass, and the optimizer run in C++:
+
+```bash
+cmake -B build -DCPPT_BUILD_PYTHON=ON && cmake --build build
+PYTHONPATH=build/python python examples/mnist_cppt.py   # trains MNIST to ~97.6% on the cppt engine
+```
+
+```python
+import cppt
+W = cppt.from_numpy(weights).requires_grad_(True)
+loss = cppt.cross_entropy(cppt.linear(x, W, b), y)
+cppt.backward(loss)
+with cppt.no_grad():
+    cppt.add_scaled_(W, W.grad(), -lr)   # SGD step
+```
 
 ## Scope & limitations
 
