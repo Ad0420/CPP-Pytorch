@@ -104,24 +104,25 @@ At large tensor sizes the work becomes compute-bound (both call Accelerate) and 
 converge. `torch.compile` (~17 µs/call on a single op) is not a fair single-op baseline —
 its win is fusing op *chains*, which a single-op microbenchmark doesn't exercise.
 
-### MNIST — a 784→128→10 MLP vs PyTorch (median of 10 runs)
+### MNIST — a 784→128→10 MLP, cppt vs PyTorch (both from Python, median of 10 runs)
 
-End to end on a real task (same model, hyperparameters, and data; matching accuracy). cppt is
-single-threaded, so PyTorch is shown both pinned to one core (a fair single-thread comparison)
-and at its out-of-the-box thread count (normal CPU usage):
+End to end on a real task (same model, hyperparameters, data, and accuracy). To keep it
+apples-to-apples, both run from Python (cppt through its pybind binding, `examples/mnist_cppt.py`)
+so they pay the same language-boundary cost. cppt is single-threaded, so PyTorch is shown both
+pinned to one thread (the fair comparison) and at its out-of-the-box thread count:
 
-| metric | cppt | PyTorch (1 core) | PyTorch (out-of-the-box) |
-|--------|------|------------------|--------------------------|
-| training (15 epochs)    | **2.8 s**   | 3.6 s   | 6.0 s |
-| inference, single image | **12.7 µs** | 14.7 µs | 14.6 µs |
-| inference, 10k batch    | **2.1 ms**  | 3.8 ms  | 3.3 ms |
+| metric | cppt | PyTorch (1 thread) | PyTorch (out-of-the-box) |
+|--------|------|--------------------|--------------------------|
+| training (15 epochs)    | **3.1 s**   | 3.2 s   | 5.5 s |
+| inference, single image | 14.5 µs     | 14.9 µs | 14.7 µs |
+| inference, 10k batch    | **2.1 ms**  | 3.6 ms  | 3.2 ms |
 | test accuracy           | 97.58% | 97.66% | 97.66% |
 
-cppt wins every speed metric against both configurations — 20–53% faster on training, ~13% on
-single-image, 35–45% on batch (median of 10 runs; cppt's training spread was 2.75 / 2.83 / 2.90 s,
-min / median / max). The training win came from vectorizing the in-place SGD update
-(`add_scaled_`, a NEON fused multiply-add): profiling showed the optimizer step was ~37% of
-training, and vectorizing it cut training from ~4.2 s to ~2.8 s. PyTorch's default
-multi-threading is counter-productive at this batch size — slower than its own single thread —
-which is why the out-of-the-box column is slowest. cppt is single-threaded; large
-multi-threaded training remains PyTorch's domain.
+Both run from Python, so they pay the same language-boundary cost and the comparison isolates the
+engine from the calling convention. cppt **ties** PyTorch on single-thread training (~3.1 vs ~3.2 s)
+and single-image inference (~14.5 vs ~14.9 µs), and **wins** batch inference (~35–40%) and
+out-of-the-box training (~45% — PyTorch's default multi-threading is counter-productive at this
+batch size). Run natively (`./build/examples/mnist`), cppt is faster still (~2.8 s training, ~12.7 µs
+single-image) since it pays no boundary cost. Reproduce with `python scripts/mnist_compare.py`.
+
+cppt is single-threaded; large multi-threaded training remains PyTorch's domain.
